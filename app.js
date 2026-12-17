@@ -69,6 +69,7 @@ const DEFAULT_AISLES = [
 const DEFAULT_UNITS = ['pièce', 'g', 'kg', 'ml', 'cl', 'L', 'bouteille', 'pack', 'sachet', 'boîte', 'barquette', 'paquet', 'pot', 'tranche', 'botte', 'lot', 'rouleau'];
 const SORTS = ['alpha', 'aisle', 'added'];
 const MAX_PHOTOS = 3;
+const APP_VERSION = 8; // à garder identique au numéro de VERSION dans sw.js
 
 // Migrations appliquées une seule fois aux appareils déjà installés.
 const MIGRATIONS = [
@@ -271,7 +272,7 @@ function toast(msg, action) {
 
 /* ================= Feuilles (panneaux) ================= */
 function openSheet(...children) { const s = $('#sheet'); s.replaceChildren(...children.flat().filter(c => c != null && c !== false)); $('#sheetWrap').hidden = false; s.scrollTop = 0; }
-function closeSheet() { $('#sheetWrap').hidden = true; $('#sheet').replaceChildren(); }
+function closeSheet() { $('#sheetWrap').hidden = true; $('#sheet').replaceChildren(); if (pendingReload) { pendingReload = false; reloadApp(); } }
 function head(title, left, right) {
   const btn = (b, cls) => b ? h('button', { class: 'txt ' + cls, onclick: b[1] }, b[0]) : h('span');
   return h('div', { class: 'sh-head' }, btn(left, ''), h('strong', {}, title), btn(right, 'bold'));
@@ -433,7 +434,7 @@ function openMenu() {
         mi('💾', 'Sauvegarder toutes les listes', prepareBackup)),
       h('p', { class: 'hint' }, 'Les listes sont enregistrées uniquement sur cet appareil. Pensez à sauvegarder de temps en temps (dans Fichiers ou iCloud Drive).'),
       offEl);
-    offlineStatus().then(s => { offEl.textContent = 'Hors connexion : ' + s; });
+    offlineStatus().then(s => { offEl.textContent = 'Version ' + APP_VERSION + ' · Hors connexion : ' + s; });
     return;
   }
   sendPrep = prepareSend([cur()]);
@@ -448,7 +449,7 @@ function openMenu() {
       mi('🗑️', 'Supprimer la liste', deleteList, 'danger')),
     h('p', { class: 'hint' }, 'Les listes sont enregistrées uniquement sur cet appareil. Pensez à sauvegarder de temps en temps (dans Fichiers ou iCloud Drive).'),
     offEl);
-  offlineStatus().then(s => { offEl.textContent = 'Hors connexion : ' + s; });
+  offlineStatus().then(s => { offEl.textContent = 'Version ' + APP_VERSION + ' · Hors connexion : ' + s; });
 }
 const offEl = h('p', { class: 'hint' });
 async function offlineStatus() {
@@ -753,6 +754,22 @@ function installHint() {
     h('button', { 'aria-label': 'Fermer', onclick: () => { b.remove(); try { localStorage.setItem('hintDismissed', '1'); } catch {} } }, '✕'));
   document.body.prepend(b);
 }
+// Mises à jour automatiques : vérification à l'ouverture et au retour dans l'app, puis rechargement.
+let pendingReload = false;
+function reloadApp() {
+  if (!$('#sheetWrap').hidden) { pendingReload = true; return; } // ne pas perdre une saisie en cours
+  flush().finally(() => location.reload());
+}
+function setupUpdates() {
+  const sw = navigator.serviceWorker, hadController = !!sw.controller;
+  let reloading = false;
+  sw.addEventListener('controllerchange', () => { if (hadController && !reloading) { reloading = true; reloadApp(); } });
+  sw.register('sw.js').then(reg => {
+    const check = () => { if (navigator.onLine !== false) reg.update().catch(() => {}); };
+    check();
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+  }).catch(() => {});
+}
 async function init() {
   try { await DB.open(); state = await DB.get('kv', 'state'); }
   catch (e) { alert('Stockage indisponible sur cet appareil : ' + e.message); }
@@ -770,6 +787,6 @@ async function init() {
   installHint();
   if (DB.db) gcPhotos().catch(() => {});
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) setupUpdates();
 }
 init();
