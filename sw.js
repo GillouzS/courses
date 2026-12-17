@@ -1,5 +1,5 @@
 // Fonctionnement hors connexion : on sert la copie locale, et on la met à jour en arrière-plan.
-const VERSION = 'courses-v1';
+const VERSION = 'courses-v2';
 const FILES = ['./', './index.html', './app.js', './catalog.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => {

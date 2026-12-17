@@ -13,8 +13,8 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <style>
-:root{--bg:#f2f2f7;--card:#fff;--txt:#1c1c1e;--sub:#6e6e73;--line:#e5e5ea;--acc:#2e9e5b;--accbg:#e3f4ea;--danger:#d93025;--chip:#f2f2f7}
-@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--txt:#f2f2f7;--sub:#98989f;--line:#38383a;--acc:#3cc276;--accbg:#173a25;--danger:#ff6b5f;--chip:#2c2c2e}}
+:root{--bg:#f2f2f7;--card:#fff;--txt:#1c1c1e;--sub:#6e6e73;--line:#e5e5ea;--acc:#008c8c;--accbg:#dff4f4;--danger:#d93025;--chip:#f2f2f7}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--txt:#f2f2f7;--sub:#98989f;--line:#38383a;--acc:#2ec4c4;--accbg:#0d3434;--danger:#ff6b5f;--chip:#2c2c2e}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--txt);font:17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif}
 body{padding:env(safe-area-inset-top) env(safe-area-inset-right) calc(90px + env(safe-area-inset-bottom)) env(safe-area-inset-left);max-width:760px;margin:0 auto}
@@ -48,7 +48,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .done{opacity:.85}
 .fab{position:fixed;right:max(20px,calc(50vw - 360px));bottom:calc(20px + env(safe-area-inset-bottom));width:60px;height:60px;border-radius:30px;background:var(--acc);color:#fff;font-size:34px;line-height:1;box-shadow:0 4px 14px rgba(0,0,0,.25);z-index:6}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(92px + env(safe-area-inset-bottom));background:#323234;color:#fff;border-radius:12px;padding:10px 14px;display:flex;gap:14px;align-items:center;font-size:15px;z-index:30;max-width:92vw;box-shadow:0 4px 14px rgba(0,0,0,.3)}
-.toast button{color:#7fe0a5;font-weight:700}
+.toast button{color:#7fe3e3;font-weight:700}
 .toast[hidden],.sheet-wrap[hidden],.viewer[hidden]{display:none}
 .sheet-wrap{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:20;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--bg);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:14px 14px 0 0;padding:0 16px calc(24px + env(safe-area-inset-bottom));-webkit-overflow-scrolling:touch}
