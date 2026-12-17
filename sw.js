@@ -1,5 +1,5 @@
 // Fonctionnement hors connexion : on sert la copie locale, et on la met à jour en arrière-plan.
-const VERSION = 'courses-v3';
+const VERSION = 'courses-v4';
 const FILES = ['./', './index.html', './app.js', './catalog.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -22,6 +22,8 @@ self.addEventListener('fetch', e => {
     const cached = req.mode === 'navigate'
       ? (await cache.match('./index.html')) || (await cache.match('./'))
       : await cache.match(req, { ignoreSearch: true });
+    // Sans réseau (mode Avion) : aucune tentative de connexion, pour éviter l'alerte d'iOS.
+    if (cached && self.navigator && self.navigator.onLine === false) return cached;
     const net = fetch(req).then(r => {
       if (r.ok && !r.redirected) cache.put(req.mode === 'navigate' ? './index.html' : req, r.clone());
       return r;
