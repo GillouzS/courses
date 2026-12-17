@@ -94,6 +94,7 @@ function defaultState() {
 let state;
 let showChecked = false;
 let view = 'home'; // 'home' (sommaire) ou 'list'
+let homeEdit = false; // mode « Réorganiser » du sommaire
 let saveTimer;
 function flush() { clearTimeout(saveTimer); return DB.put('kv', 'state', state).catch(e => toast('Erreur d’enregistrement : ' + e.message)); }
 function save() { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 150); }
@@ -168,18 +169,55 @@ function row(it) {
     it.photos.length ? thumb(it.photos[0], 'thumb', () => viewPhotos(it.photos)) : null);
 }
 function openList(id) { state.currentListId = id; showChecked = false; view = 'list'; save(); closeSheet(); render(); window.scrollTo(0, 0); }
-function goHome() { view = 'home'; closeSheet(); render(); window.scrollTo(0, 0); }
+function goHome() { view = 'home'; homeEdit = false; closeSheet(); render(); window.scrollTo(0, 0); }
 function renderHome() {
   $('#listName').textContent = 'Mes listes';
+  if (state.lists.length < 2) homeEdit = false;
   const main = $('#list');
-  main.replaceChildren(h('ul', { class: 'items lists' }, state.lists.map(l => {
-    const todo = l.items.filter(i => !i.checked);
-    const icons = [...new Set(todo.map(i => aisleOf(i.aisle).icon))].slice(0, 8).join(' ');
-    return h('li', { class: 'item', onclick: () => openList(l.id) },
-      h('div', { class: 'body' }, h('div', { class: 'line1' }, h('span', { class: 'name' }, l.name)),
-        h('div', { class: 'comment' }, todo.length ? todo.length + ' article' + (todo.length > 1 ? 's' : '') + ' à acheter' + (icons ? '   ' + icons : '') : 'Rien à acheter')),
-      h('span', { class: 'go' }, '›'));
-  })), h('button', { class: 'btn', onclick: newList }, '＋ Nouvelle liste'));
+  main.replaceChildren(...[
+    state.lists.length > 1 ? h('div', { class: 'homebar' }, h('button', { class: 'txt' + (homeEdit ? ' bold' : ''), onclick: () => { homeEdit = !homeEdit; render(); } }, homeEdit ? 'Terminé' : 'Réorganiser')) : null,
+    homeEdit ? h('p', { class: 'hint', style: 'margin:0 20px 8px' }, 'Faites glisser la poignée ≡ pour déplacer une liste.') : null,
+    h('ul', { class: 'items lists' + (homeEdit ? ' editing' : '') }, state.lists.map(l => {
+      const todo = l.items.filter(i => !i.checked);
+      const icons = [...new Set(todo.map(i => aisleOf(i.aisle).icon))].slice(0, 8).join(' ');
+      return h('li', { class: 'item', 'data-id': l.id, onclick: homeEdit ? null : () => openList(l.id) },
+        h('div', { class: 'body' }, h('div', { class: 'line1' }, h('span', { class: 'name' }, l.name)),
+          h('div', { class: 'comment' }, todo.length ? todo.length + ' article' + (todo.length > 1 ? 's' : '') + ' à acheter' + (icons ? '   ' + icons : '') : 'Rien à acheter')),
+        homeEdit ? h('span', { class: 'handle', 'aria-label': 'Déplacer', onpointerdown: startDrag }, '≡') : h('span', { class: 'go' }, '›'));
+    })),
+    homeEdit ? null : h('button', { class: 'btn', onclick: newList }, '＋ Nouvelle liste')].filter(Boolean));
+}
+// Glisser-déposer d'une liste par sa poignée (doigt ou souris).
+function startDrag(e) {
+  e.preventDefault();
+  const li = e.currentTarget.closest('li'), ul = li.parentNode, pid = e.pointerId;
+  li.classList.add('dragging');
+  // Suivi sur toute la page : déplacer la ligne dans la page ferait perdre le suivi du doigt.
+  const move = ev => {
+    if (ev.pointerId !== pid) return;
+    ev.preventDefault();
+    const y = ev.clientY;
+    let before = null;
+    for (const s of ul.children) {
+      if (s === li) continue;
+      const r = s.getBoundingClientRect();
+      if (y < r.top + r.height / 2) { before = s; break; }
+    }
+    if (before !== li.nextSibling) ul.insertBefore(li, before);
+  };
+  const end = ev => {
+    if (ev.pointerId !== pid) return;
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', end);
+    document.removeEventListener('pointercancel', end);
+    li.classList.remove('dragging');
+    const order = [...ul.children].map(x => x.dataset.id);
+    state.lists.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    save();
+  };
+  document.addEventListener('pointermove', move, { passive: false });
+  document.addEventListener('pointerup', end);
+  document.addEventListener('pointercancel', end);
 }
 function render() {
   ensureState();
