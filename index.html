@@ -19,10 +19,17 @@
 html,body{margin:0;background:var(--bg);color:var(--txt);font:17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif}
 body{padding:env(safe-area-inset-top) env(safe-area-inset-right) calc(90px + env(safe-area-inset-bottom)) env(safe-area-inset-left);max-width:760px;margin:0 auto}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
-.top{display:flex;align-items:center;justify-content:space-between;padding:10px 16px 4px;position:sticky;top:0;background:var(--bg);z-index:5}
-.title{font-size:28px;font-weight:700;text-align:left;display:flex;align-items:center;gap:6px;min-width:0}
+.top{display:flex;align-items:center;gap:6px;padding:10px 16px 4px;position:sticky;top:0;background:var(--bg);z-index:5}
+.title{flex:1;font-size:28px;font-weight:700;text-align:left;display:flex;align-items:center;gap:6px;min-width:0}
 #listName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chev{font-size:16px;color:var(--acc)}
+.back{color:var(--acc);font-size:17px;padding:6px 4px 6px 0;white-space:nowrap}
+.home .back,.home .chev,.home .seg{display:none}
+.home .title{cursor:default}
+.lists .item{cursor:pointer;min-height:64px}
+.lists .name{font-size:19px;font-weight:600}
+.go{color:var(--sub);font-size:26px;padding-left:6px}
+main > .btn{width:calc(100% - 32px);margin:12px 16px 0}
 .icon{font-size:26px;width:44px;height:44px;border-radius:22px;color:var(--acc)}
 .seg{display:flex;margin:6px 16px 10px;background:var(--line);border-radius:9px;padding:2px}
 .seg button{flex:1;padding:6px 0;font-size:14px;border-radius:7px;color:var(--sub)}
@@ -113,6 +120,7 @@ select.in{background-image:linear-gradient(45deg,transparent 50%,var(--sub) 50%)
 </head>
 <body>
 <header class="top">
+  <button id="backBtn" class="back" aria-label="Retour au sommaire">‹ Listes</button>
   <button id="listBtn" class="title" aria-label="Changer de liste"><span id="listName">Courses</span><span class="chev">▾</span></button>
   <button id="menuBtn" class="icon" aria-label="Menu">⋯</button>
 </header>

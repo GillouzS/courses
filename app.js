@@ -63,20 +63,37 @@ const DEFAULT_AISLES = [
   ['pois', '🐟', 'Poissonnerie'], ['frais', '🥓', 'Frais et traiteur'], ['lait', '🧀', 'Produits laitiers'],
   ['surg', '🧊', 'Surgelés'], ['epsal', '🥫', 'Épicerie salée'], ['epsuc', '🍪', 'Épicerie sucrée'],
   ['boiss', '🧃', 'Boissons'], ['cave', '🍷', 'Vins et alcools'], ['hyg', '🧴', 'Hygiène et beauté'],
-  ['entr', '🧽', 'Entretien'], ['bebe', '🍼', 'Bébé'], ['anim', '🐾', 'Animaux'], ['maison', '🏠', 'Maison'],
+  ['prep', '🍱', 'Plats préparés'], ['maisonf', '🍲', 'Plats faits maison'], ['entr', '🧽', 'Entretien'], ['bebe', '🍼', 'Bébé'], ['anim', '🐾', 'Animaux'], ['maison', '🏠', 'Maison'],
   ['autre', '📦', 'Autre']
 ].map(([id, icon, name]) => ({ id, icon, name }));
 const DEFAULT_UNITS = ['pièce', 'g', 'kg', 'ml', 'cl', 'L', 'bouteille', 'pack', 'sachet', 'boîte', 'barquette', 'paquet', 'pot', 'tranche', 'botte', 'lot', 'rouleau'];
 const SORTS = ['alpha', 'aisle', 'added'];
 const MAX_PHOTOS = 3;
 
+// Migrations appliquées une seule fois aux appareils déjà installés.
+const MIGRATIONS = [
+  st => { // v2 : rayons « Plats préparés » et « Plats faits maison »
+    for (const id of ['prep', 'maisonf']) {
+      const a = DEFAULT_AISLES.find(x => x.id === id);
+      if (st.aisles.some(x => x.id === id || norm(x.name) === norm(a.name))) continue;
+      const i = st.aisles.findIndex(x => x.id === 'entr' || x.id === 'autre');
+      st.aisles.splice(i < 0 ? st.aisles.length : i, 0, { ...a });
+    }
+  }
+];
+function migrate() {
+  const done = state.mig || 0;
+  for (let i = done; i < MIGRATIONS.length; i++) MIGRATIONS[i](state);
+  if (done < MIGRATIONS.length) { state.mig = MIGRATIONS.length; save(); }
+}
 function newListObj(name) { return { id: uid(), name, sort: 'aisle', createdAt: Date.now(), items: [] }; }
 function defaultState() {
   const l = newListObj('Courses');
-  return { v: 1, lists: [l], currentListId: l.id, aisles: DEFAULT_AISLES.map(a => ({ ...a })), units: [...DEFAULT_UNITS], history: {} };
+  return { v: 1, mig: MIGRATIONS.length, lists: [l], currentListId: l.id, aisles: DEFAULT_AISLES.map(a => ({ ...a })), units: [...DEFAULT_UNITS], history: {} };
 }
 let state;
 let showChecked = false;
+let view = 'home'; // 'home' (sommaire) ou 'list'
 let saveTimer;
 function flush() { clearTimeout(saveTimer); return DB.put('kv', 'state', state).catch(e => toast('Erreur d’enregistrement : ' + e.message)); }
 function save() { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 150); }
@@ -150,8 +167,24 @@ function row(it) {
       it.comment ? h('div', { class: 'comment' }, it.comment) : null),
     it.photos.length ? thumb(it.photos[0], 'thumb', () => viewPhotos(it.photos)) : null);
 }
+function openList(id) { state.currentListId = id; showChecked = false; view = 'list'; save(); closeSheet(); render(); window.scrollTo(0, 0); }
+function goHome() { view = 'home'; closeSheet(); render(); window.scrollTo(0, 0); }
+function renderHome() {
+  $('#listName').textContent = 'Mes listes';
+  const main = $('#list');
+  main.replaceChildren(h('ul', { class: 'items lists' }, state.lists.map(l => {
+    const todo = l.items.filter(i => !i.checked);
+    const icons = [...new Set(todo.map(i => aisleOf(i.aisle).icon))].slice(0, 8).join(' ');
+    return h('li', { class: 'item', onclick: () => openList(l.id) },
+      h('div', { class: 'body' }, h('div', { class: 'line1' }, h('span', { class: 'name' }, l.name)),
+        h('div', { class: 'comment' }, todo.length ? todo.length + ' article' + (todo.length > 1 ? 's' : '') + ' à acheter' + (icons ? '   ' + icons : '') : 'Rien à acheter')),
+      h('span', { class: 'go' }, '›'));
+  })), h('button', { class: 'btn', onclick: newList }, '＋ Nouvelle liste'));
+}
 function render() {
   ensureState();
+  document.body.classList.toggle('home', view === 'home');
+  if (view === 'home') return renderHome();
   const l = cur();
   $('#listName').textContent = l.name;
   document.querySelectorAll('#sortSeg button').forEach(b => b.classList.toggle('on', b.dataset.s === l.sort));
@@ -325,16 +358,16 @@ function openEditor(item) {
 /* ================= Listes ================= */
 function openLists() {
   openSheet(head('Mes listes', null, ['Fermer', closeSheet]),
+    h('button', { class: 'btn', style: 'margin:0 0 12px', onclick: goHome }, '‹ Retour au sommaire'),
     h('ul', { class: 'menu' }, state.lists.map(l => h('li', {}, h('button', { class: 'mi' + (l.id === state.currentListId ? ' on' : ''),
-      onclick: () => { state.currentListId = l.id; showChecked = false; save(); closeSheet(); render(); } },
+      onclick: () => openList(l.id) },
       h('span', {}, l.name), h('span', { class: 'count' }, String(l.items.filter(i => !i.checked).length)))))),
     h('button', { class: 'btn', onclick: newList }, '＋ Nouvelle liste'));
 }
 function newList() {
   const n = prompt('Nom de la nouvelle liste (ex. Leclerc, Picard…)');
   if (!n || !n.trim()) return;
-  const l = newListObj(n.trim()); state.lists.push(l); state.currentListId = l.id; showChecked = false;
-  save(); closeSheet(); render();
+  const l = newListObj(n.trim()); state.lists.push(l); openList(l.id);
 }
 function renameList() {
   const l = cur(), n = prompt('Nouveau nom de la liste', l.name);
@@ -345,12 +378,25 @@ function deleteList() {
   const l = cur();
   if (!confirm('Supprimer la liste « ' + l.name + ' » et tous ses articles ?')) return;
   state.lists = state.lists.filter(x => x !== l); ensureState(); state.currentListId = state.lists[0].id;
-  save(); closeSheet(); render();
+  save(); goHome();
 }
 
 /* ================= Menu ================= */
+const mi = (icon, label, fn, cls) => h('li', {}, h('button', { class: 'mi ' + (cls || ''), onclick: fn }, h('span', {}, icon + '  ' + label)));
 function openMenu() {
-  const mi = (icon, label, fn, cls) => h('li', {}, h('button', { class: 'mi ' + (cls || ''), onclick: fn }, h('span', {}, icon + '  ' + label)));
+  if (view === 'home') {
+    openSheet(head('Mes listes', null, ['Fermer', closeSheet]),
+      h('ul', { class: 'menu' },
+        mi('＋', 'Nouvelle liste', newList),
+        mi('📥', 'Importer une liste ou une sauvegarde', () => $('#importInput').click()),
+        mi('🏷️', 'Rayons et pictogrammes', openAisles),
+        mi('⚖️', 'Unités', openUnits),
+        mi('💾', 'Sauvegarder toutes les listes', prepareBackup)),
+      h('p', { class: 'hint' }, 'Les listes sont enregistrées uniquement sur cet appareil. Pensez à sauvegarder de temps en temps (dans Fichiers ou iCloud Drive).'),
+      offEl);
+    offlineStatus().then(s => { offEl.textContent = 'Hors connexion : ' + s; });
+    return;
+  }
   openSheet(head(cur().name, null, ['Fermer', closeSheet]),
     h('ul', { class: 'menu' },
       mi('📤', 'Envoyer cette liste', prepareShareList),
@@ -374,7 +420,7 @@ async function offlineStatus() {
 }
 
 /* ================= Rayons ================= */
-const EMOJIS = '🥕 🥦 🍎 🍌 🍇 🍓 🍅 🥑 🥔 🧅 🥖 🥐 🥩 🍗 🥓 🌭 🐟 🦐 🦪 🧀 🥛 🥚 🧈 🍦 🧊 🥫 🍝 🍚 🫒 🧂 🍪 🍫 🍬 🍯 ☕ 🍵 🧃 🥤 💧 🍷 🍺 🥂 🧴 🧼 🪥 🧻 🧽 🧺 🍼 🐾 🐱 🐶 🏠 💡 🔋 🌿 🎁 🛠️ 🌸 📦 🛒'.split(' ');
+const EMOJIS = '🥕 🥦 🍎 🍌 🍇 🍓 🍅 🥑 🥔 🧅 🥖 🥐 🥩 🍗 🥓 🌭 🐟 🦐 🦪 🧀 🥛 🥚 🧈 🍦 🧊 🥫 🍝 🍱 🍲 🍚 🫒 🧂 🍪 🍫 🍬 🍯 ☕ 🍵 🧃 🥤 💧 🍷 🍺 🥂 🧴 🧼 🪥 🧻 🧽 🧺 🍼 🐾 🐱 🐶 🏠 💡 🔋 🌿 🎁 🛠️ 🌸 📦 🛒'.split(' ');
 function pickEmoji(current, cb) {
   const wrap = h('div', { class: 'picker-wrap' });
   const close = () => wrap.remove();
@@ -551,7 +597,7 @@ async function applyImport(data, targetId) {
     target = state.lists.find(l => l.id === targetId) || cur();
     mergeInto(target, items);
   }
-  state.currentListId = target.id; showChecked = false;
+  state.currentListId = target.id; showChecked = false; view = 'list';
   await flush(); closeSheet(); render();
   toast(items.length + ' article(s) importé(s) dans « ' + target.name + ' »');
 }
@@ -588,7 +634,7 @@ async function restoreBackup(data) {
   }
   state = { v: 1, lists, currentListId: isId(s.currentListId) ? s.currentListId : '', aisles,
     units: (Array.isArray(s.units) ? s.units : DEFAULT_UNITS).map(u => str(u, 30).trim()).filter(Boolean), history };
-  ensureState(); showChecked = false;
+  ensureState(); migrate(); showChecked = false; view = 'home';
   await flush(); closeSheet(); render();
   toast('Sauvegarde restaurée');
 }
@@ -609,9 +655,11 @@ async function init() {
   catch (e) { alert('Stockage indisponible sur cet appareil : ' + e.message); }
   if (!state || !Array.isArray(state.lists)) state = defaultState();
   ensureState();
-  $('#listBtn').addEventListener('click', openLists);
+  migrate();
+  $('#listBtn').addEventListener('click', () => { if (view === 'list') openLists(); });
+  $('#backBtn').addEventListener('click', goHome);
   $('#menuBtn').addEventListener('click', openMenu);
-  $('#addBtn').addEventListener('click', () => openEditor(null));
+  $('#addBtn').addEventListener('click', () => view === 'home' ? newList() : openEditor(null));
   document.querySelectorAll('#sortSeg button').forEach(b => b.addEventListener('click', () => { cur().sort = b.dataset.s; save(); render(); }));
   $('#importInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) { closeSheet(); importFile(f); } });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && DB.db) flush(); });
