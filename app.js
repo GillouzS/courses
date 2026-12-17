@@ -270,7 +270,7 @@ function toast(msg, action) {
 }
 
 /* ================= Feuilles (panneaux) ================= */
-function openSheet(...children) { const s = $('#sheet'); s.replaceChildren(...children); $('#sheetWrap').hidden = false; s.scrollTop = 0; }
+function openSheet(...children) { const s = $('#sheet'); s.replaceChildren(...children.flat().filter(c => c != null && c !== false)); $('#sheetWrap').hidden = false; s.scrollTop = 0; }
 function closeSheet() { $('#sheetWrap').hidden = true; $('#sheet').replaceChildren(); }
 function head(title, left, right) {
   const btn = (b, cls) => b ? h('button', { class: 'txt ' + cls, onclick: b[1] }, b[0]) : h('span');
@@ -426,6 +426,7 @@ function openMenu() {
     openSheet(head('Mes listes', null, ['Fermer', closeSheet]),
       h('ul', { class: 'menu' },
         mi('＋', 'Nouvelle liste', newList),
+        mi('📤', 'Envoyer des listes', openSendLists),
         mi('📥', 'Importer une liste ou une sauvegarde', () => $('#importInput').click()),
         mi('🏷️', 'Rayons et pictogrammes', openAisles),
         mi('⚖️', 'Unités', openUnits),
@@ -435,9 +436,10 @@ function openMenu() {
     offlineStatus().then(s => { offEl.textContent = 'Hors connexion : ' + s; });
     return;
   }
+  sendPrep = prepareSend([cur()]);
   openSheet(head(cur().name, null, ['Fermer', closeSheet]),
     h('ul', { class: 'menu' },
-      mi('📤', 'Envoyer cette liste', prepareShareList),
+      mi('📤', 'Envoyer cette liste', shareCurrentList),
       mi('📥', 'Importer une liste ou une sauvegarde', () => $('#importInput').click()),
       mi('✏️', 'Renommer la liste', renameList),
       mi('🏷️', 'Rayons et pictogrammes', openAisles),
@@ -521,34 +523,74 @@ async function collectPhotos(ids) {
   for (const id of ids) { const p = await getPhoto(id); if (p) out[id] = p; }
   return out;
 }
-function offerFile(data, fname, title, summary) {
-  const file = new File([JSON.stringify(data)], fname, { type: 'application/json' });
-  const send = async () => {
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title }); closeSheet(); return; }
-      catch (e) { if (e.name === 'AbortError') return; }
-    }
-    const a = h('a', { href: URL.createObjectURL(file), download: fname });
-    document.body.append(a); a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 10000);
-  };
-  openSheet(head(title, ['Annuler', closeSheet], null),
-    h('p', { class: 'summary' }, summary), h('p', { class: 'hint' }, 'Fichier : ' + fname + ' (' + kb(file.size) + ')'),
-    h('button', { class: 'btn primary', onclick: send }, 'Envoyer / Enregistrer…'));
+const preloadPhotos = ids => Promise.all([...ids].map(id => getPhoto(id).catch(() => null)));
+function photosFromCache(ids) { const out = {}; for (const id of ids) { const p = photoCache.get(id); if (p) out[id] = p; } return out; }
+const toSend = l => l.items.filter(i => !i.checked);
+const photoIdsOf = ls => new Set(ls.flatMap(l => toSend(l).flatMap(i => i.photos)));
+// Fichier construit sans attente (photos déjà en mémoire) : iOS n'ouvre le menu de partage que juste après l'appui.
+function buildListsFile(ls) {
+  const sendable = ls.filter(l => toSend(l).length);
+  const all = sendable.flatMap(toSend);
+  const aisleIds = new Set(all.map(i => aisleOf(i.aisle).id));
+  const pack = l => ({ name: l.name, sort: l.sort, items: toSend(l).map(({ name, qty, unit, aisle, comment, photos, addedAt }) => ({ name, qty, unit, aisle: aisleOf(aisle).id, comment, photos, addedAt })) });
+  const common = { format: 'courses', exportedAt: new Date().toISOString(), aisles: state.aisles.filter(a => aisleIds.has(a.id)),
+    units: [...new Set(all.map(i => i.unit).filter(Boolean))], photos: photosFromCache(new Set(all.flatMap(i => i.photos))) };
+  const data = sendable.length === 1 ? { ...common, v: 1, kind: 'list', list: pack(sendable[0]) } : { ...common, v: 2, kind: 'lists', lists: sendable.map(pack) };
+  const fname = (sendable.length === 1 ? safeName(sendable[0].name) : 'Listes-' + sendable.length) + '.courses.json';
+  return new File([JSON.stringify(data)], fname, { type: 'application/json' });
 }
-async function prepareShareList() {
-  const l = cur(), items = l.items.filter(i => !i.checked);
-  if (!items.length) { alert('Aucun article à envoyer (les articles cochés ne sont pas envoyés).'); return; }
-  const aisleIds = new Set(items.map(i => aisleOf(i.aisle).id));
-  const data = {
-    format: 'courses', v: 1, kind: 'list', exportedAt: new Date().toISOString(),
-    list: { name: l.name, sort: l.sort, items: items.map(({ name, qty, unit, aisle, comment, photos, addedAt }) => ({ name, qty, unit, aisle: aisleOf(aisle).id, comment, photos, addedAt })) },
-    aisles: state.aisles.filter(a => aisleIds.has(a.id)),
-    units: [...new Set(items.map(i => i.unit).filter(Boolean))],
-    photos: await collectPhotos(new Set(items.flatMap(i => i.photos)))
-  };
-  offerFile(data, safeName(l.name) + '.courses.json', 'Envoyer « ' + l.name + ' »',
-    items.length + ' article(s) à acheter, avec rayons, quantités, commentaires et photos. Choisissez Messages, WhatsApp, Mail… Le destinataire l’ouvrira avec « Importer » dans son app.');
+function downloadFile(file) {
+  const a = h('a', { href: URL.createObjectURL(file), download: file.name });
+  document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 10000);
+}
+const canShareFile = file => !!(navigator.canShare && navigator.canShare({ files: [file] }));
+// À appeler directement dans le gestionnaire de l'appui.
+function shareFile(file, title) {
+  if (!canShareFile(file)) return offerReadyFile(file, title);
+  navigator.share({ files: [file], title }).then(closeSheet, e => { if (e.name !== 'AbortError') offerReadyFile(file, title); });
+}
+function offerReadyFile(file, title, summary) {
+  openSheet(head(title, ['Annuler', closeSheet], null),
+    summary ? h('p', { class: 'summary' }, summary) : null,
+    h('p', { class: 'hint' }, 'Fichier : ' + file.name + ' (' + kb(file.size) + ')'),
+    h('button', { class: 'btn primary', onclick: () => {
+      if (!canShareFile(file)) return downloadFile(file);
+      navigator.share({ files: [file], title }).then(closeSheet, e => { if (e.name !== 'AbortError') downloadFile(file); });
+    } }, 'Envoyer / Enregistrer…'));
+}
+function offerFile(data, fname, title, summary) { offerReadyFile(new File([JSON.stringify(data)], fname, { type: 'application/json' }), title, summary); }
+
+// Envoi de la liste ouverte : les photos sont préchargées dès l'ouverture du menu ⋯.
+let sendPrep = null;
+function prepareSend(ls) { const p = { ready: false }; p.promise = preloadPhotos(photoIdsOf(ls)).then(() => { p.ready = true; }); return p; }
+function shareCurrentList() {
+  const l = cur();
+  if (!toSend(l).length) { alert('Aucun article à envoyer (les articles cochés ne sont pas envoyés).'); return; }
+  const title = 'Liste « ' + l.name + ' »';
+  if (sendPrep && sendPrep.ready) return shareFile(buildListsFile([l]), title);
+  (sendPrep ? sendPrep.promise : preloadPhotos(photoIdsOf([l]))).then(() => offerReadyFile(buildListsFile([l]), title));
+}
+// Envoi de plusieurs listes depuis le sommaire.
+function openSendLists() {
+  const sendable = state.lists.filter(l => toSend(l).length);
+  if (!sendable.length) { alert('Aucune liste ne contient d’article à envoyer.'); return; }
+  const sel = new Set(sendable.map(l => l.id));
+  const prep = prepareSend(sendable);
+  const btn = h('button', { class: 'btn primary', disabled: true, onclick: () => {
+    const ls = state.lists.filter(l => sel.has(l.id));
+    if (!ls.length) return;
+    shareFile(buildListsFile(ls), ls.length === 1 ? 'Liste « ' + ls[0].name + ' »' : ls.length + ' listes de courses');
+  } }, 'Préparation…');
+  const label = () => { btn.textContent = sel.size ? 'Envoyer ' + (sel.size > 1 ? 'les ' + sel.size + ' listes' : 'la liste') : 'Cochez au moins une liste'; btn.disabled = !prep.ready || !sel.size; };
+  prep.promise.then(label);
+  openSheet(head('Envoyer des listes', ['Annuler', closeSheet], null),
+    h('p', { class: 'hint' }, 'Cochez les listes à envoyer. Elles partent ensemble dans un seul fichier (articles non cochés, avec photos).'),
+    h('ul', { class: 'menu' }, sendable.map(l => {
+      const cb = h('input', { type: 'checkbox', checked: true, onchange: () => { cb.checked ? sel.add(l.id) : sel.delete(l.id); label(); } });
+      return h('li', {}, h('label', { class: 'mi pick' }, cb, h('span', { class: 'pname' }, l.name), h('span', { class: 'count' }, String(toSend(l).length))));
+    })),
+    btn);
 }
 async function prepareBackup() {
   await flush();
@@ -584,29 +626,47 @@ function cleanAisles(arr) {
   return (Array.isArray(arr) ? arr : []).filter(a => a && isId(a.id) && str(a.name, 40).trim())
     .map(a => ({ id: a.id, icon: str(a.icon, 8) || '📦', name: str(a.name, 40).trim() }));
 }
+const validList = l => l && typeof l === 'object' && Array.isArray(l.items);
+const countItems = l => l.items.filter(i => i && str(i.name).trim()).length;
 
 async function importFile(file) {
   let data;
   try { data = JSON.parse(await file.text()); } catch { data = null; }
   if (!data || data.format !== 'courses') { alert('Ce fichier n’est pas une liste de courses de l’app.'); return; }
-  if (data.v > 1) { alert('Ce fichier vient d’une version plus récente de l’app. Mettez l’app à jour (rouvrez-la avec du réseau).'); return; }
+  if (data.v > 2) { alert('Ce fichier vient d’une version plus récente de l’app. Mettez l’app à jour (rouvrez-la avec du réseau).'); return; }
   if (data.kind === 'backup') return restoreBackup(data);
-  if (data.kind === 'list' && data.list && Array.isArray(data.list.items)) return importListDialog(data);
+  if (data.kind === 'list' && validList(data.list)) return importListDialog(data);
+  if (data.kind === 'lists' && Array.isArray(data.lists) && data.lists.some(validList)) return importListsDialog(data);
   alert('Type de fichier inconnu.');
 }
 function importListDialog(data) {
   const name = str(data.list.name, 80).trim() || 'Liste reçue';
-  const n = data.list.items.filter(i => i && str(i.name).trim()).length;
   const sel = h('select', { class: 'in' }, state.lists.map(l => h('option', { value: l.id }, l.name)));
-  sel.value = state.currentListId;
+  const same = state.lists.find(l => norm(l.name) === norm(name));
+  sel.value = same ? same.id : state.currentListId;
   openSheet(head('Liste reçue', ['Annuler', closeSheet], null),
-    h('p', { class: 'summary' }, '« ' + name + ' » : ' + n + ' article(s).'),
-    h('button', { class: 'btn primary', onclick: () => applyImport(data, null) }, 'Créer une nouvelle liste'),
+    h('p', { class: 'summary' }, '« ' + name + ' » : ' + countItems(data.list) + ' article(s).'),
+    h('button', { class: 'btn primary', onclick: () => importPlan(data, [{ raw: data.list, target: null }]) }, 'Créer une nouvelle liste'),
     h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Ou fusionner avec :'), sel),
-    h('button', { class: 'btn', onclick: () => applyImport(data, sel.value) }, 'Fusionner'),
+    h('button', { class: 'btn', onclick: () => importPlan(data, [{ raw: data.list, target: sel.value }]) }, 'Fusionner'),
     h('p', { class: 'hint' }, 'Fusion : un article de même nom et même unité voit sa quantité additionnée ; sinon il est ajouté.'));
 }
-async function applyImport(data, targetId) {
+function importListsDialog(data) {
+  const lists = data.lists.filter(validList).slice(0, 50);
+  const sels = lists.map(raw => {
+    const name = str(raw.name, 80).trim() || 'Liste reçue';
+    const same = state.lists.find(l => norm(l.name) === norm(name));
+    const sel = h('select', { class: 'in' }, h('option', { value: '' }, 'Nouvelle liste'),
+      state.lists.map(l => h('option', { value: l.id }, 'Fusionner avec « ' + l.name + ' »')));
+    sel.value = same ? same.id : '';
+    return { raw, name, sel };
+  });
+  openSheet(head(lists.length + ' listes reçues', ['Annuler', closeSheet], ['Importer', () => importPlan(data, sels.map(x => ({ raw: x.raw, target: x.sel.value || null })))]),
+    h('p', { class: 'hint' }, 'Choisissez pour chaque liste : nouvelle liste, ou fusion avec une de vos listes (proposée d’office si le nom est le même).'),
+    sels.map(x => h('div', { class: 'field' }, h('span', { class: 'lbl' }, x.name + ' — ' + countItems(x.raw) + ' article(s)'), x.sel)),
+    h('button', { class: 'btn primary', onclick: () => importPlan(data, sels.map(x => ({ raw: x.raw, target: x.sel.value || null }))) }, 'Importer'));
+}
+async function importPlan(data, plan) {
   // Rayons : rapprochement par nom, sinon création.
   const map = {};
   for (const a of cleanAisles(data.aisles)) {
@@ -620,24 +680,29 @@ async function applyImport(data, targetId) {
   }
   for (const u of Array.isArray(data.units) ? data.units : []) { const s = str(u, 30).trim(); if (s && !state.units.includes(s)) state.units.push(s); }
   const okPhotos = await storePhotos(data.photos);
-  const items = data.list.items.slice(0, 1000).map(r => cleanItem(r, id => map[id] || 'autre', okPhotos)).filter(Boolean);
-  for (const it of items) { const k = norm(it.name); if (!state.history[k]) state.history[k] = { ...it, photos: [...it.photos], count: 0, last: Date.now() }; }
-  let target;
-  if (!targetId) {
-    let name = str(data.list.name, 80).trim() || 'Liste reçue';
-    if (state.lists.some(l => norm(l.name) === norm(name))) name += ' (reçue)';
-    target = newListObj(name);
-    if (SORTS.includes(data.list.sort)) target.sort = data.list.sort;
-    const t0 = Date.now();
-    target.items = items.map((it, i) => ({ id: uid(), ...it, checked: false, checkedAt: null, addedAt: t0 + i }));
-    state.lists.push(target);
-  } else {
-    target = state.lists.find(l => l.id === targetId) || cur();
-    mergeInto(target, items);
+  const targets = [];
+  let total = 0;
+  for (const { raw, target: targetId } of plan) {
+    const items = raw.items.slice(0, 1000).map(r => cleanItem(r, id => map[id] || 'autre', okPhotos)).filter(Boolean);
+    total += items.length;
+    for (const it of items) { const k = norm(it.name); if (!state.history[k]) state.history[k] = { ...it, photos: [...it.photos], count: 0, last: Date.now() }; }
+    let target = targetId && state.lists.find(l => l.id === targetId);
+    if (target) mergeInto(target, items);
+    else {
+      let name = str(raw.name, 80).trim() || 'Liste reçue';
+      if (state.lists.some(l => norm(l.name) === norm(name))) name += ' (reçue)';
+      target = newListObj(name);
+      if (SORTS.includes(raw.sort)) target.sort = raw.sort;
+      const t0 = Date.now();
+      target.items = items.map((it, i) => ({ id: uid(), ...it, checked: false, checkedAt: null, addedAt: t0 + i }));
+      state.lists.push(target);
+    }
+    targets.push(target);
   }
-  state.currentListId = target.id; showChecked = false; view = 'list';
+  showChecked = false;
+  if (targets.length === 1) { state.currentListId = targets[0].id; view = 'list'; } else { view = 'home'; homeEdit = false; }
   await flush(); closeSheet(); render();
-  toast(items.length + ' article(s) importé(s) dans « ' + target.name + ' »');
+  toast(targets.length === 1 ? total + ' article(s) importé(s) dans « ' + targets[0].name + ' »' : targets.length + ' listes importées (' + total + ' articles)');
 }
 function mergeInto(target, items) {
   let t0 = Date.now();
