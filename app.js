@@ -360,7 +360,17 @@ function openMenu() {
       mi('⚖️', 'Unités', openUnits),
       mi('💾', 'Sauvegarder toutes les listes', prepareBackup),
       mi('🗑️', 'Supprimer la liste', deleteList, 'danger')),
-    h('p', { class: 'hint' }, 'Les listes sont enregistrées uniquement sur cet appareil. Pensez à sauvegarder de temps en temps (dans Fichiers ou iCloud Drive).'));
+    h('p', { class: 'hint' }, 'Les listes sont enregistrées uniquement sur cet appareil. Pensez à sauvegarder de temps en temps (dans Fichiers ou iCloud Drive).'),
+    offEl);
+  offlineStatus().then(s => { offEl.textContent = 'Hors connexion : ' + s; });
+}
+const offEl = h('p', { class: 'hint' });
+async function offlineStatus() {
+  if (!('serviceWorker' in navigator) || !window.caches) return 'non pris en charge par ce navigateur';
+  const ctrl = !!navigator.serviceWorker.controller;
+  let n = 0;
+  try { for (const k of await caches.keys()) n += (await (await caches.open(k)).keys()).length; } catch {}
+  return (ctrl && n >= 5) ? 'prêt ✓' : 'pas encore prêt (contrôle : ' + (ctrl ? 'oui' : 'non') + ', fichiers : ' + n + '). Rouvrez l’app avec du réseau.';
 }
 
 /* ================= Rayons ================= */
@@ -609,6 +619,6 @@ async function init() {
   installHint();
   if (DB.db) gcPhotos().catch(() => {});
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 init();
