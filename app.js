@@ -69,7 +69,7 @@ const DEFAULT_AISLES = [
 const DEFAULT_UNITS = ['pièce', 'g', 'kg', 'ml', 'cl', 'L', 'bouteille', 'pack', 'sachet', 'boîte', 'barquette', 'paquet', 'pot', 'tranche', 'botte', 'lot', 'rouleau'];
 const SORTS = ['alpha', 'aisle', 'added'];
 const MAX_PHOTOS = 3;
-const APP_VERSION = 8; // à garder identique au numéro de VERSION dans sw.js
+const APP_VERSION = 9; // à garder identique au numéro de VERSION dans sw.js
 
 // Migrations appliquées une seule fois aux appareils déjà installés.
 const MIGRATIONS = [
@@ -95,7 +95,7 @@ function defaultState() {
 let state;
 let showChecked = false;
 let view = 'home'; // 'home' (sommaire) ou 'list'
-let homeEdit = false; // mode « Réorganiser » du sommaire
+let homeEdit = false; // mode « Modifier » du sommaire (déplacer, renommer, supprimer)
 let saveTimer;
 function flush() { clearTimeout(saveTimer); return DB.put('kv', 'state', state).catch(e => toast('Erreur d’enregistrement : ' + e.message)); }
 function save() { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 150); }
@@ -173,18 +173,21 @@ function openList(id) { state.currentListId = id; showChecked = false; view = 'l
 function goHome() { view = 'home'; homeEdit = false; closeSheet(); render(); window.scrollTo(0, 0); }
 function renderHome() {
   $('#listName').textContent = 'Mes listes';
-  if (state.lists.length < 2) homeEdit = false;
   const main = $('#list');
   main.replaceChildren(...[
-    state.lists.length > 1 ? h('div', { class: 'homebar' }, h('button', { class: 'txt' + (homeEdit ? ' bold' : ''), onclick: () => { homeEdit = !homeEdit; render(); } }, homeEdit ? 'Terminé' : 'Réorganiser')) : null,
-    homeEdit ? h('p', { class: 'hint', style: 'margin:0 20px 8px' }, 'Faites glisser la poignée ≡ pour déplacer une liste.') : null,
+    h('div', { class: 'homebar' }, h('button', { class: 'txt' + (homeEdit ? ' bold' : ''), onclick: () => { homeEdit = !homeEdit; render(); } }, homeEdit ? 'Terminé' : 'Modifier')),
+    homeEdit ? h('p', { class: 'hint', style: 'margin:0 20px 8px' }, '≡ glisser pour déplacer · ✏️ renommer · 🗑 supprimer') : null,
     h('ul', { class: 'items lists' + (homeEdit ? ' editing' : '') }, state.lists.map(l => {
       const todo = l.items.filter(i => !i.checked);
       const icons = [...new Set(todo.map(i => aisleOf(i.aisle).icon))].slice(0, 8).join(' ');
       return h('li', { class: 'item', 'data-id': l.id, onclick: homeEdit ? null : () => openList(l.id) },
         h('div', { class: 'body' }, h('div', { class: 'line1' }, h('span', { class: 'name' }, l.name)),
           h('div', { class: 'comment' }, todo.length ? todo.length + ' article' + (todo.length > 1 ? 's' : '') + ' à acheter' + (icons ? '   ' + icons : '') : 'Rien à acheter')),
-        homeEdit ? h('span', { class: 'handle', 'aria-label': 'Déplacer', onpointerdown: startDrag }, '≡') : h('span', { class: 'go' }, '›'));
+        homeEdit ? [
+          h('button', { class: 'act', 'aria-label': 'Renommer « ' + l.name + ' »', onclick: () => renameList(l) }, '✏️'),
+          h('button', { class: 'act', 'aria-label': 'Supprimer « ' + l.name + ' »', onclick: () => deleteList(l) }, '🗑'),
+          h('span', { class: 'handle', 'aria-label': 'Déplacer', onpointerdown: startDrag }, '≡')
+        ] : h('span', { class: 'go' }, '›'));
     })),
     homeEdit ? null : h('button', { class: 'btn', onclick: newList }, '＋ Nouvelle liste')].filter(Boolean));
 }
@@ -408,16 +411,17 @@ function newList() {
   if (!n || !n.trim()) return;
   const l = newListObj(n.trim()); state.lists.push(l); openList(l.id);
 }
-function renameList() {
-  const l = cur(), n = prompt('Nouveau nom de la liste', l.name);
+function renameList(l = cur()) {
+  const n = prompt('Nouveau nom de la liste', l.name);
   if (!n || !n.trim()) return;
   l.name = n.trim(); save(); closeSheet(); render();
 }
-function deleteList() {
-  const l = cur();
-  if (!confirm('Supprimer la liste « ' + l.name + ' » et tous ses articles ?')) return;
-  state.lists = state.lists.filter(x => x !== l); ensureState(); state.currentListId = state.lists[0].id;
-  save(); goHome();
+function deleteList(l = cur()) {
+  if (!confirm('Supprimer la liste « ' + l.name + ' » et tous ses articles ? Cette action est définitive.')) return;
+  state.lists = state.lists.filter(x => x !== l); ensureState();
+  if (!state.lists.some(x => x.id === state.currentListId)) state.currentListId = state.lists[0].id;
+  save();
+  if (view === 'home') render(); else goHome();
 }
 
 /* ================= Menu ================= */
@@ -442,11 +446,11 @@ function openMenu() {
     h('ul', { class: 'menu' },
       mi('📤', 'Envoyer cette liste', shareCurrentList),
       mi('📥', 'Importer une liste ou une sauvegarde', () => $('#importInput').click()),
-      mi('✏️', 'Renommer la liste', renameList),
+      mi('✏️', 'Renommer la liste', () => renameList()),
       mi('🏷️', 'Rayons et pictogrammes', openAisles),
       mi('⚖️', 'Unités', openUnits),
       mi('💾', 'Sauvegarder toutes les listes', prepareBackup),
-      mi('🗑️', 'Supprimer la liste', deleteList, 'danger')),
+      mi('🗑️', 'Supprimer la liste', () => deleteList(), 'danger')),
     h('p', { class: 'hint' }, 'Les listes sont enregistrées uniquement sur cet appareil. Pensez à sauvegarder de temps en temps (dans Fichiers ou iCloud Drive).'),
     offEl);
   offlineStatus().then(s => { offEl.textContent = 'Version ' + APP_VERSION + ' · Hors connexion : ' + s; });
@@ -650,7 +654,7 @@ function importListDialog(data) {
     h('button', { class: 'btn primary', onclick: () => importPlan(data, [{ raw: data.list, target: null }]) }, 'Créer une nouvelle liste'),
     h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Ou fusionner avec :'), sel),
     h('button', { class: 'btn', onclick: () => importPlan(data, [{ raw: data.list, target: sel.value }]) }, 'Fusionner'),
-    h('p', { class: 'hint' }, 'Fusion : un article de même nom et même unité voit sa quantité additionnée ; sinon il est ajouté.'));
+    h('p', { class: 'hint' }, 'Fusion : les articles identiques (nom, quantité, rayon, commentaire) ne sont gardés qu’une fois ; tous les autres sont ajoutés. Les quantités ne sont jamais additionnées.'));
 }
 function importListsDialog(data) {
   const lists = data.lists.filter(validList).slice(0, 50);
@@ -682,14 +686,14 @@ async function importPlan(data, plan) {
   for (const u of Array.isArray(data.units) ? data.units : []) { const s = str(u, 30).trim(); if (s && !state.units.includes(s)) state.units.push(s); }
   const okPhotos = await storePhotos(data.photos);
   const targets = [];
-  let total = 0;
+  let added = 0, same = 0;
   for (const { raw, target: targetId } of plan) {
     const items = raw.items.slice(0, 1000).map(r => cleanItem(r, id => map[id] || 'autre', okPhotos)).filter(Boolean);
-    total += items.length;
     for (const it of items) { const k = norm(it.name); if (!state.history[k]) state.history[k] = { ...it, photos: [...it.photos], count: 0, last: Date.now() }; }
     let target = targetId && state.lists.find(l => l.id === targetId);
-    if (target) mergeInto(target, items);
+    if (target) { const n = mergeInto(target, items); added += n; same += items.length - n; }
     else {
+      added += items.length;
       let name = str(raw.name, 80).trim() || 'Liste reçue';
       if (state.lists.some(l => norm(l.name) === norm(name))) name += ' (reçue)';
       target = newListObj(name);
@@ -703,18 +707,21 @@ async function importPlan(data, plan) {
   showChecked = false;
   if (targets.length === 1) { state.currentListId = targets[0].id; view = 'list'; } else { view = 'home'; homeEdit = false; }
   await flush(); closeSheet(); render();
-  toast(targets.length === 1 ? total + ' article(s) importé(s) dans « ' + targets[0].name + ' »' : targets.length + ' listes importées (' + total + ' articles)');
+  const detail = added + ' article(s) ajouté(s)' + (same ? ', ' + same + ' déjà présent(s)' : '');
+  toast(targets.length === 1 ? detail + ' dans « ' + targets[0].name + ' »' : targets.length + ' listes importées : ' + detail);
 }
+// Fusion : un article strictement identique (nom, quantité et unité, rayon, commentaire ;
+// majuscules, accents et espaces ignorés) n'est gardé qu'une fois ; tous les autres sont ajoutés.
+const itemKey = it => [norm(it.name), it.qty == null ? '' : String(it.qty), norm(it.unit), aisleOf(it.aisle).id, norm(it.comment)].join('|');
 function mergeInto(target, items) {
-  let t0 = Date.now();
+  let t0 = Date.now(), added = 0;
   for (const it of items) {
-    const ex = target.items.find(x => !x.checked && norm(x.name) === norm(it.name) && (x.unit || '') === (it.unit || ''));
-    if (ex) {
-      if (it.qty != null) ex.qty = ex.qty != null ? Math.round((ex.qty + it.qty) * 1000) / 1000 : it.qty;
-      if (it.comment && !norm(ex.comment).includes(norm(it.comment))) ex.comment = ex.comment ? ex.comment + ' · ' + it.comment : it.comment;
-      for (const p of it.photos) if (ex.photos.length < MAX_PHOTOS && !ex.photos.includes(p)) ex.photos.push(p);
-    } else target.items.push({ id: uid(), ...it, checked: false, checkedAt: null, addedAt: t0++ });
+    const k = itemKey(it);
+    const ex = target.items.find(x => !x.checked && itemKey(x) === k);
+    if (ex) { for (const p of it.photos) if (ex.photos.length < MAX_PHOTOS && !ex.photos.includes(p)) ex.photos.push(p); }
+    else { target.items.push({ id: uid(), ...it, photos: [...it.photos], checked: false, checkedAt: null, addedAt: t0++ }); added++; }
   }
+  return added;
 }
 async function restoreBackup(data) {
   const s = data.state;
